@@ -44,6 +44,9 @@ jobs:
           python3 -B tests/ci_metadata_test.py
           python3 -B tests/ci_sdk_test.py
           python3 -B tests/ci_release_metadata.py app/build.gradle >> "$GITHUB_ENV"
+      - name: Compile and run Android unit tests before signing
+        working-directory: project
+        run: gradle --no-daemon :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --stacktrace
       - name: Host Bitcoin and JNI tests
         working-directory: project
         run: |
@@ -55,9 +58,6 @@ jobs:
           bash tests/run-vulkan.sh
           aarch64-linux-gnu-g++ -O3 -std=c++17 -march=armv8-a+crypto -Iapp/src/main/cpp tests/arm_parity.cpp app/src/main/cpp/arm_sha.cpp -static -o /tmp/bs-arm-test
           qemu-aarch64 -cpu max /tmp/bs-arm-test
-      - name: Compile and run Android unit tests before signing
-        working-directory: project
-        run: gradle --no-daemon testReleaseUnitTest
       - name: Restore private signing key
         env:
           BS_KEYSTORE_BASE64: ${{ secrets.BS_KEYSTORE_BASE64 }}
