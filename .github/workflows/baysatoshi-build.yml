@@ -43,6 +43,7 @@ jobs:
           set -euo pipefail
           python3 -B tests/ci_metadata_test.py
           python3 -B tests/ci_sdk_test.py
+          python3 -B tests/ci_public_api_test.py
           python3 -B tests/ci_release_metadata.py app/build.gradle >> "$GITHUB_ENV"
       - name: Compile and run Android unit tests before signing
         working-directory: project
