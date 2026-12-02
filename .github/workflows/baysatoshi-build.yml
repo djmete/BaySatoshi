@@ -1,0 +1,100 @@
+name: BaySatoshi Android
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'BaySatoshi-source.zip'
+      - '.github/workflows/baysatoshi-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: baysatoshi-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Unpack source
+        run: |
+          set -euo pipefail
+          unzip -tq BaySatoshi-source.zip
+          mkdir project
+          unzip -q BaySatoshi-source.zip -d project
+          test -f project/app/build.gradle
+          test -f project/tests/run-host.sh
+      - name: Bootstrap and verify Android SDK
+        working-directory: project
+        run: |
+          bash tests/ci/android-sdk.sh
+      - name: Read source release metadata
+        working-directory: project
+        run: |
+          set -euo pipefail
+          python3 -B tests/ci_metadata_test.py
+          python3 -B tests/ci_sdk_test.py
+          python3 -B tests/ci_public_api_test.py
+          python3 -B tests/ci_release_metadata.py app/build.gradle >> "$GITHUB_ENV"
+      - name: Compile and run Android unit tests before signing
+        working-directory: project
+        run: gradle --no-daemon :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --stacktrace
+      - name: Host Bitcoin, ARM HyperCore and JNI tests
+        working-directory: project
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libssl-dev g++ clang g++-aarch64-linux-gnu qemu-user libegl1 libgl1-mesa-dri libegl-mesa0 libvulkan-dev glslc spirv-tools mesa-vulkan-drivers
+          bash tests/run-host.sh
+          python3 tests/gles_host.py
+          bash tests/run-shader-evidence.sh
+          bash tests/run-vulkan.sh
+          aarch64-linux-gnu-g++ -O3 -std=c++17 -march=armv8-a+crypto -Iapp/src/main/cpp tests/arm_parity.cpp app/src/main/cpp/arm_sha.cpp -static -o /tmp/bs-arm-test
+          qemu-aarch64 -cpu max /tmp/bs-arm-test
+      - name: Restore private signing key
+        env:
+          BS_KEYSTORE_BASE64: ${{ secrets.BS_KEYSTORE_BASE64 }}
+          BS_STORE_PASSWORD: ${{ secrets.BS_STORE_PASSWORD }}
+          BS_KEY_PASSWORD: ${{ secrets.BS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$BS_KEYSTORE_BASE64" && test -n "$BS_STORE_PASSWORD" && test -n "$BS_KEY_PASSWORD"
+          umask 077
+          printf '%s' "$BS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/baysatoshi.p12"
+          keytool -list -keystore "$RUNNER_TEMP/baysatoshi.p12" -storepass:env BS_STORE_PASSWORD -alias baysatoshi >/dev/null
+          echo "BS_KEYSTORE=$RUNNER_TEMP/baysatoshi.p12" >> "$GITHUB_ENV"
+      - name: Build signed APK
+        working-directory: project
+        env:
+          BS_STORE_PASSWORD: ${{ secrets.BS_STORE_PASSWORD }}
+          BS_KEY_PASSWORD: ${{ secrets.BS_KEY_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs project/app/build/outputs/apk/release/app-release.apk | tee /tmp/bs-cert.txt
+          grep -iFx 'Signer #1 certificate SHA-256 digest: 616e58e697df5e2f2fb37a2f2cb5ce2d260da26fcb67f14055e1c5a4d0b6044f' /tmp/bs-cert.txt
+          apk=project/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/bs-badging.txt
+          grep -Fx "sdkVersion:'31'" /tmp/bs-badging.txt
+          grep -Fx "targetSdkVersion:'35'" /tmp/bs-badging.txt
+          grep -F "package: name='meteapps.baysatoshi' versionCode='$BS_VERSION_CODE' versionName='$BS_VERSION_NAME'" /tmp/bs-badging.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          mkdir out
+          cp project/app/build/outputs/apk/release/app-release.apk out/BaySatoshi-v${BS_VERSION_NAME}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BaySatoshi-v${{ env.BS_VERSION_NAME }}-signed
+          path: out/BaySatoshi-v${{ env.BS_VERSION_NAME }}.apk
+          if-no-files-found: error
+      - name: Remove private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/baysatoshi.p12"
