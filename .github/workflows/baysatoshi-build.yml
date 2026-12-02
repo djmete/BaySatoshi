@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,7 +48,7 @@ jobs:
       - name: Compile and run Android unit tests before signing
         working-directory: project
         run: gradle --no-daemon :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --stacktrace
-      - name: Host Bitcoin and JNI tests
+      - name: Host Bitcoin, ARM HyperCore and JNI tests
         working-directory: project
         run: |
           sudo apt-get update -qq
