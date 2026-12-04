@@ -33,6 +33,7 @@ jobs:
           unzip -q BaySatoshi-source.zip -d project
           test -f project/app/build.gradle
           test -f project/tests/run-host.sh
+          cmp .github/workflows/baysatoshi-build.yml project/.github/workflows/baysatoshi-build.yml
       - name: Bootstrap and verify Android SDK
         working-directory: project
         run: |
@@ -44,6 +45,7 @@ jobs:
           python3 -B tests/ci_metadata_test.py
           python3 -B tests/ci_sdk_test.py
           python3 -B tests/ci_public_api_test.py
+          python3 -B tests/ci_universal_apk_test.py
           python3 -B tests/ci_release_metadata.py app/build.gradle >> "$GITHUB_ENV"
       - name: Compile and run Android unit tests before signing
         working-directory: project
@@ -76,7 +78,7 @@ jobs:
         env:
           BS_STORE_PASSWORD: ${{ secrets.BS_STORE_PASSWORD }}
           BS_KEY_PASSWORD: ${{ secrets.BS_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+        run: gradle --no-daemon -PbsCompilerMode=baseline assembleRelease
       - name: Verify APK signature
         run: |
           set -euo pipefail
@@ -88,6 +90,7 @@ jobs:
           grep -Fx "targetSdkVersion:'35'" /tmp/bs-badging.txt
           grep -F "package: name='meteapps.baysatoshi' versionCode='$BS_VERSION_CODE' versionName='$BS_VERSION_NAME'" /tmp/bs-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 -B project/tests/ci_verify_universal_apk.py "$apk"
           mkdir out
           cp project/app/build/outputs/apk/release/app-release.apk out/BaySatoshi-v${BS_VERSION_NAME}.apk
       - uses: actions/upload-artifact@v4
