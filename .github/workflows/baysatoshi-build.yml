@@ -46,7 +46,12 @@ jobs:
           python3 -B tests/ci_sdk_test.py
           python3 -B tests/ci_public_api_test.py
           python3 -B tests/ci_universal_apk_test.py
+          python3 -B tests/ci_retired_tap_test.py
+          python3 -B tests/ci_cpu_cancel381_test.py
           python3 -B tests/ci_release_metadata.py app/build.gradle >> "$GITHUB_ENV"
+      - name: Early receipt, cancellation and AI regression
+        working-directory: project
+        run: bash tests/run-383-audit.sh
       - name: Compile and run Android unit tests before signing
         working-directory: project
         run: gradle --no-daemon :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --stacktrace
