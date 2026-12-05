@@ -61,6 +61,7 @@ jobs:
           python3 -B tests/ci_release500_test.py
           python3 -B tests/ci_pool501_test.py
           bash tests/run-550-focused.sh
+          bash tests/run-640-focused.sh
           python3 -B tests/ci/regression.py --logs "$RUNNER_TEMP/bs-regression"
       - name: Upload pre-sign regression report
         if: ${{ !cancelled() }}
