@@ -49,23 +49,42 @@ jobs:
           python3 -B tests/ci_retired_tap_test.py
           python3 -B tests/ci_cpu_cancel381_test.py
           python3 -B tests/ci_release_metadata.py app/build.gradle >> "$GITHUB_ENV"
+      - name: Install host test dependencies before regression
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libssl-dev g++ clang g++-aarch64-linux-gnu qemu-user libegl1 libgl1-mesa-dri libegl-mesa0 libvulkan-dev glslc spirv-tools mesa-vulkan-drivers
       - name: Early receipt, cancellation and AI regression
         working-directory: project
-        run: bash tests/run-400-audit.sh
+        run: |
+          python3 -B tests/ci_regression498_test.py
+          python3 -B tests/ci_regression499_test.py
+          python3 -B tests/ci_release500_test.py
+          python3 -B tests/ci_pool501_test.py
+          bash tests/run-550-focused.sh
+          python3 -B tests/ci/regression.py --logs "$RUNNER_TEMP/bs-regression"
+      - name: Upload pre-sign regression report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaySatoshi-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bs-regression/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Compile and run Android unit tests before signing
         working-directory: project
         run: gradle --no-daemon :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --stacktrace
       - name: Host Bitcoin, ARM HyperCore and JNI tests
         working-directory: project
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libssl-dev g++ clang g++-aarch64-linux-gnu qemu-user libegl1 libgl1-mesa-dri libegl-mesa0 libvulkan-dev glslc spirv-tools mesa-vulkan-drivers
           bash tests/run-host.sh
           python3 tests/gles_host.py
           bash tests/run-shader-evidence.sh
           bash tests/run-vulkan.sh
           aarch64-linux-gnu-g++ -O3 -std=c++17 -march=armv8-a+crypto -Iapp/src/main/cpp tests/arm_parity.cpp app/src/main/cpp/arm_sha.cpp -static -o /tmp/bs-arm-test
           qemu-aarch64 -cpu max /tmp/bs-arm-test
+      - name: Require complete host regression evidence
+        working-directory: project
+        run: python3 -B tests/ci/release_evidence.py --logs "$RUNNER_TEMP/bs-regression"
       - name: Restore private signing key
         env:
           BS_KEYSTORE_BASE64: ${{ secrets.BS_KEYSTORE_BASE64 }}
@@ -98,10 +117,15 @@ jobs:
           python3 -B project/tests/ci_verify_universal_apk.py "$apk"
           mkdir out
           cp project/app/build/outputs/apk/release/app-release.apk out/BaySatoshi-v${BS_VERSION_NAME}.apk
+      - name: Create release candidate checksum receipt
+        run: |
+          python3 -B project/tests/ci/release_evidence.py --logs "$RUNNER_TEMP/bs-regression" --source BaySatoshi-source.zip --apk "out/BaySatoshi-v${BS_VERSION_NAME}.apk" --version "$BS_VERSION_NAME" --code "$BS_VERSION_CODE" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --output out/release-evidence.json
       - uses: actions/upload-artifact@v4
         with:
           name: BaySatoshi-v${{ env.BS_VERSION_NAME }}-signed
-          path: out/BaySatoshi-v${{ env.BS_VERSION_NAME }}.apk
+          path: |
+            out/BaySatoshi-v${{ env.BS_VERSION_NAME }}.apk
+            out/release-evidence.json
           if-no-files-found: error
       - name: Remove private key
         if: always()
